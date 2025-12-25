@@ -1,0 +1,442 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+    <meta charset="UTF-8">
+    
+    <!-- 1. 核心适配：禁止缩放，适配刘海屏 -->
+    <meta name="viewport" content="width=device-width, initial-scale=1.0, maximum-scale=1.0, user-scalable=no, viewport-fit=cover">
+    
+    <!-- 2. iOS Web App 专属设置 (关键补充) -->
+    <meta name="apple-mobile-web-app-capable" content="yes"> <!-- 隐藏浏览器地址栏 -->
+    <meta name="apple-mobile-web-app-status-bar-style" content="black-translucent"> <!-- 顶部状态栏沉浸式 -->
+    <meta name="apple-mobile-web-app-title" content="My Calendar"> <!-- 桌面图标下的名字 -->
+    
+    <!-- 3. 内置桌面图标 (Base64 SVG) -->
+    <!-- 这是一个粉色的日历图标，添加到桌面上会直接显示 -->
+    <link rel="apple-touch-icon" href="data:image/svg+xml;base64,PHN2ZyB4bWxucz0iaHR0cDovL3d3dy53My5vcmcvMjAwMC9zdmciIHZpZXdCb3g9IjAgMCA1MTIgNTEyIiBzdHlsZT0iYmFja2dyb3VuZC1jb2xvcjojZmZlNGUxIj48cmVjdCB3aWR0aD0iNTEyIiBoZWlnaHQ9IjUxMiIgcng9IjEyMCIgZmlsbD0iI2ZmZTRlMSIvPjxyZWN0IHg9IjU2IiB5PSIxMzYiIHdpZHRoPSI0MDAiIGhlaWdodD0iMzIwIiByeD0iNDAiIGZpbGw9IiNmZmZmZmYiLz48cGF0aCBkPSJNMTI4IDY0VjE2ME0zODQgNjRWMTYwIiBzdHJva2U9IiNmZjY5YjQiIHN0cm9rZS13aWR0aD0iNDAiIHN0cm9rZS1saW5lY2FwPSJyb3VuZCIvPjwvc3ZnPg==">
+
+    <title>My First Calendar</title>
+    <script src="https://cdn.tailwindcss.com"></script>
+    <script src="https://unpkg.com/lucide@latest"></script>
+
+    <style>
+        /* 全局设置：禁止页面回弹，固定视口 */
+        body {
+            background-color: #FFF0F5; /* 奶油粉 */
+            font-family: 'Comic Sans MS', 'Chalkboard SE', sans-serif;
+            overscroll-behavior: none;
+            overflow: hidden; 
+            user-select: none;
+            -webkit-user-select: none;
+            /* 适配刘海屏 */
+            padding-left: env(safe-area-inset-left);
+            padding-right: env(safe-area-inset-right);
+            padding-bottom: env(safe-area-inset-bottom);
+        }
+
+        /* --- 拖拽样式 --- */
+        .drag-ghost {
+            position: fixed;
+            pointer-events: none; 
+            z-index: 9999;
+            opacity: 0.9;
+            transform: scale(1.1) rotate(3deg);
+            box-shadow: 0 10px 25px rgba(0,0,0,0.3);
+            border: 2px solid white;
+            border-radius: 12px;
+        }
+
+        /* --- 侧边栏滚动优化 --- */
+        .sidebar-scroll {
+            overflow-y: auto;
+            -webkit-overflow-scrolling: touch;
+            scrollbar-width: none; /* Firefox 隐藏滚动条 */
+            padding-right: 4px; /* 给内容一点呼吸感 */
+        }
+        .sidebar-scroll::-webkit-scrollbar { 
+            display: none; /* Chrome/Safari 隐藏滚动条 */
+        }
+
+        /* --- 贴纸样式 --- */
+        .sticker {
+            cursor: grab;
+            /* 关键：禁止浏览器处理触摸滚动，保证拖拽响应 */
+            touch-action: none; 
+            user-select: none;
+            -webkit-user-select: none;
+            transition: transform 0.1s;
+        }
+        .sticker:active {
+            cursor: grabbing;
+            transform: scale(0.95);
+        }
+
+        /* --- 槽位样式 --- */
+        .slot {
+            transition: all 0.2s ease;
+            box-shadow: inset 0 2px 6px rgba(0,0,0,0.05);
+        }
+        .slot.highlight {
+            background-color: #ffe4e1;
+            border-color: #ff69b4;
+            transform: scale(1.02);
+            box-shadow: 0 0 15px rgba(255,105,180, 0.4);
+        }
+
+        /* 竖屏提示 */
+        #portrait-warning { display: none; }
+        @media (orientation: portrait) {
+            #portrait-warning { display: flex; }
+        }
+    </style>
+</head>
+<body class="w-full h-screen flex p-2 gap-2 relative box-border">
+
+    <!-- 竖屏警告遮罩 -->
+    <div id="portrait-warning" class="fixed inset-0 bg-pink-50 z-[10000] flex flex-col items-center justify-center text-center p-8">
+        <i data-lucide="rotate-ccw" class="w-16 h-16 text-pink-400 mb-4"></i>
+        <h2 class="text-2xl font-bold text-gray-700">请旋转屏幕</h2>
+        <p class="text-gray-500 mt-2">横屏体验最佳哦！</p>
+    </div>
+
+    <!-- 左边栏：时间 (Left Sidebar) -->
+    <div class="w-[22%] bg-white/40 backdrop-blur-md rounded-2xl border-2 border-white flex flex-col p-2 h-full">
+        <!-- 标题 -->
+        <h3 class="text-center text-gray-400 text-[10px] font-bold uppercase tracking-widest mb-1 shrink-0">Time</h3>
+        
+        <!-- 提示用户滑动区域 -->
+        <div class="text-[9px] text-gray-400 text-right pr-2 mb-1 italic opacity-60">Scroll here ⮕</div>
+
+        <!-- 滚动容器 -->
+        <div class="sidebar-scroll flex-1 flex flex-col gap-4 relative" id="left-column">
+            <!-- JS将在这里生成内容 -->
+        </div>
+    </div>
+
+    <!-- 中间：主画板 (Middle Board) -->
+    <div class="flex-1 bg-white rounded-[24px] shadow-xl p-2 md:p-4 flex flex-col gap-2 border-4 border-white relative z-10 h-full overflow-hidden">
+        
+        <!-- 标题 (稍微改小一点以节省空间) -->
+        <div class="text-center shrink-0 py-1">
+            <h1 class="text-xl md:text-2xl font-black text-transparent bg-clip-text bg-gradient-to-r from-pink-400 to-purple-400">
+                MY CALENDAR
+            </h1>
+        </div>
+
+        <!-- 画板网格 (使用 Flex-1 自动填充剩余高度) -->
+        <div class="flex-1 flex flex-col gap-2 min-h-0">
+            
+            <!-- 1. Day (星期) -->
+            <div class="flex-1 bg-blue-50 rounded-xl p-2 border-2 border-blue-100 flex items-center min-h-0">
+                <span class="w-16 text-center text-blue-400 font-bold uppercase text-[10px] md:text-xs">Day</span>
+                <div class="flex-1 h-full p-0.5">
+                    <div class="slot w-full h-full bg-white rounded-lg border-2 border-dashed border-blue-200 flex items-center justify-center" data-accept="days"></div>
+                </div>
+            </div>
+
+            <!-- 2. Month & Date (月 & 日) -->
+            <div class="flex-1 flex gap-2 min-h-0">
+                <!-- Month -->
+                <div class="flex-[1.5] bg-yellow-50 rounded-xl p-2 border-2 border-yellow-100 flex items-center">
+                    <span class="w-14 text-center text-yellow-500 font-bold uppercase text-[10px] md:text-xs">Month</span>
+                    <div class="flex-1 h-full p-0.5">
+                        <div class="slot w-full h-full bg-white rounded-lg border-2 border-dashed border-yellow-200 flex items-center justify-center" data-accept="months"></div>
+                    </div>
+                </div>
+                <!-- Date (单个格子) -->
+                <div class="flex-1 bg-pink-50 rounded-xl p-2 border-2 border-pink-100 flex items-center">
+                    <span class="w-10 text-center text-pink-400 font-bold uppercase text-[10px] md:text-xs">Date</span>
+                    <div class="flex-1 h-full p-0.5">
+                        <div class="slot w-full h-full bg-white rounded-lg border-2 border-dashed border-pink-200 flex items-center justify-center" data-accept="number"></div>
+                    </div>
+                </div>
+            </div>
+
+            <!-- 3. Weather (天气) -->
+            <div class="flex-1 bg-purple-50 rounded-xl p-2 border-2 border-purple-100 flex items-center min-h-0">
+                <div class="w-16 text-center flex flex-col items-center justify-center">
+                    <i data-lucide="cloud-sun" class="text-purple-300 w-4 h-4 mb-0.5"></i>
+                    <span class="text-purple-400 font-bold uppercase text-[10px] md:text-xs leading-none">Weather</span>
+                </div>
+                <div class="flex-1 h-full p-0.5">
+                    <div class="slot w-full h-full bg-white rounded-lg border-2 border-dashed border-purple-200 flex items-center justify-center" data-accept="weather"></div>
+                </div>
+            </div>
+
+            <!-- 4. Season (季节) -->
+            <div class="flex-1 bg-green-50 rounded-xl p-2 border-2 border-green-100 flex items-center min-h-0">
+                <div class="w-16 text-center flex flex-col items-center justify-center">
+                    <i data-lucide="flower-2" class="text-green-300 w-4 h-4 mb-0.5"></i>
+                    <span class="text-green-400 font-bold uppercase text-[10px] md:text-xs leading-none">Season</span>
+                </div>
+                <div class="flex-1 h-full p-0.5">
+                    <div class="slot w-full h-full bg-white rounded-lg border-2 border-dashed border-green-200 flex items-center justify-center" data-accept="season"></div>
+                </div>
+            </div>
+
+        </div>
+    </div>
+
+    <!-- 右边栏：视觉 (Right Sidebar) -->
+    <div class="w-[22%] bg-white/40 backdrop-blur-md rounded-2xl border-2 border-white flex flex-col p-2 h-full">
+        <h3 class="text-center text-gray-400 text-[10px] font-bold uppercase tracking-widest mb-1 shrink-0">Visuals</h3>
+        <!-- 滚动提示 -->
+        <div class="text-[9px] text-gray-400 text-left pl-2 mb-1 italic opacity-60">⬅ Scroll here</div>
+        
+        <div class="sidebar-scroll flex-1 flex flex-col gap-4 relative" id="right-column">
+            <!-- JS将在这里生成内容 -->
+        </div>
+    </div>
+
+    <script>
+        // --- 1. 数据配置 ---
+
+        const DATA = {
+            left: {
+                days: { 
+                    bg: "bg-blue-200", text: "text-blue-900", 
+                    items: ["Monday", "Tuesday", "Wednesday", "Thursday", "Friday", "Saturday", "Sunday"] 
+                },
+                months: { 
+                    bg: "bg-yellow-200", text: "text-yellow-900", 
+                    items: ["January", "February", "March", "April", "May", "June", "July", "August", "September", "October", "November", "December"] 
+                },
+                number: { 
+                    bg: "bg-pink-200", text: "text-pink-900", 
+                    items: Array.from({length: 31}, (_, i) => (i + 1).toString()) 
+                }
+            },
+            right: {
+                weather: { 
+                    bg: "bg-purple-200", text: "text-purple-900", 
+                    items: [
+                        { val: "Sunny", icon: "sun" },
+                        { val: "Cloudy", icon: "cloud" },
+                        { val: "Partly Cloudy", icon: "cloud-sun" },
+                        { val: "Rainy", icon: "cloud-rain" },
+                        { val: "Snowy", icon: "snowflake" },
+                        { val: "Windy", icon: "wind" },
+                        { val: "Stormy", icon: "cloud-lightning" }
+                    ]
+                },
+                season: { 
+                    bg: "bg-green-200", text: "text-green-900", 
+                    items: [
+                        { val: "Spring", icon: "flower-2" },
+                        { val: "Summer", icon: "sun" },
+                        { val: "Autumn", icon: "leaf" },
+                        { val: "Winter", icon: "snowflake" }
+                    ]
+                }
+            }
+        };
+
+        // --- 2. 构建UI (带安全滚动区) ---
+
+        function createSticker(type, item, config, isIcon) {
+            const el = document.createElement('div');
+            el.className = `sticker ${config.bg} ${config.text} rounded-xl shadow-sm border-b-2 border-black/10 flex items-center justify-center font-bold text-sm md:text-base shrink-0`;
+            
+            if (isIcon) {
+                // 图标样式
+                el.classList.add('flex-col', 'p-1', 'aspect-square', 'w-full', 'text-[10px]', 'md:text-xs');
+                el.innerHTML = `<i data-lucide="${item.icon}" class="w-6 h-6 md:w-8 md:h-8 mb-1 pointer-events-none"></i><span class="pointer-events-none text-center leading-tight">${item.val}</span>`;
+                el.dataset.value = item.val;
+                el.dataset.icon = item.icon;
+            } else {
+                // 文字样式
+                el.classList.add('w-full', 'py-2', 'px-1');
+                el.textContent = item;
+                el.dataset.value = item;
+            }
+
+            el.dataset.type = type;
+            el.dataset.bg = config.bg;
+            el.dataset.text = config.text;
+            el.dataset.isIcon = isIcon;
+
+            el.addEventListener('pointerdown', handleDragStart);
+            return el;
+        }
+
+        // 渲染左侧栏 (增加右侧留白)
+        const leftCol = document.getElementById('left-column');
+        Object.entries(DATA.left).forEach(([type, config]) => {
+            // 容器：宽度设为 80%，这样右边就有 20% 的空白可以滑动
+            const wrapper = document.createElement('div');
+            wrapper.className = "w-[80%] self-start"; // 靠左对齐，右边留空
+
+            const inner = document.createElement('div');
+            if (type === 'number') {
+                inner.className = "grid grid-cols-3 gap-2"; // 数字改3列更稳
+            } else {
+                inner.className = "flex flex-col gap-2";
+            }
+            
+            config.items.forEach(item => inner.appendChild(createSticker(type, item, config, false)));
+            wrapper.appendChild(inner);
+            
+            leftCol.appendChild(wrapper);
+            // 分割线也只画 80%
+            const hr = document.createElement('hr');
+            hr.className = "border-pink-200 my-1 w-[80%]";
+            leftCol.appendChild(hr);
+        });
+
+        // 渲染右侧栏 (增加左侧留白)
+        const rightCol = document.getElementById('right-column');
+        Object.entries(DATA.right).forEach(([type, config]) => {
+            // 容器：宽度 80%，靠右对齐 (self-end)，这样左边就有空白
+            const wrapper = document.createElement('div');
+            wrapper.className = "w-[85%] self-end"; 
+
+            const inner = document.createElement('div');
+            inner.className = "grid grid-cols-2 gap-2"; 
+            
+            config.items.forEach(item => inner.appendChild(createSticker(type, item, config, true)));
+            wrapper.appendChild(inner);
+
+            rightCol.appendChild(wrapper);
+            const hr = document.createElement('hr');
+            hr.className = "border-pink-200 my-1 w-[85%] self-end";
+            rightCol.appendChild(hr);
+        });
+
+        lucide.createIcons();
+
+
+        // --- 3. 拖拽逻辑 ---
+
+        let activeDrag = null;
+
+        function handleDragStart(e) {
+            const target = e.currentTarget;
+            target.setPointerCapture(e.pointerId);
+
+            activeDrag = {
+                original: target,
+                ghost: null,
+                startX: e.clientX,
+                startY: e.clientY,
+                hasMoved: false,
+                pointerId: e.pointerId
+            };
+
+            target.addEventListener('pointermove', handleDragMove);
+            target.addEventListener('pointerup', handleDragEnd);
+            target.addEventListener('pointercancel', handleDragEnd);
+        }
+
+        function handleDragMove(e) {
+            if (!activeDrag) return;
+
+            const deltaX = Math.abs(e.clientX - activeDrag.startX);
+            const deltaY = Math.abs(e.clientY - activeDrag.startY);
+
+            if (!activeDrag.hasMoved && (deltaX > 5 || deltaY > 5)) {
+                activeDrag.hasMoved = true;
+                createGhost(e);
+            }
+
+            if (activeDrag.hasMoved && activeDrag.ghost) {
+                // 拖拽时，幽灵跟随手指，稍微上移避免遮挡
+                activeDrag.ghost.style.left = e.clientX + 'px';
+                activeDrag.ghost.style.top = (e.clientY - 40) + 'px';
+                highlightZone(e.clientX, e.clientY);
+            }
+        }
+
+        function createGhost(e) {
+            const original = activeDrag.original;
+            const rect = original.getBoundingClientRect();
+            
+            const ghost = original.cloneNode(true);
+            ghost.classList.add('drag-ghost');
+            
+            // 保持尺寸
+            ghost.style.width = rect.width + 'px';
+            ghost.style.height = rect.height + 'px';
+            
+            // 居中
+            ghost.style.marginLeft = -(rect.width / 2) + 'px';
+            ghost.style.marginTop = -(rect.height / 2) + 'px';
+            
+            // 初始位置
+            ghost.style.left = e.clientX + 'px';
+            ghost.style.top = (e.clientY - 40) + 'px';
+
+            document.body.appendChild(ghost);
+            activeDrag.ghost = ghost;
+
+            if (navigator.vibrate) navigator.vibrate(10);
+            
+            if (original.dataset.isIcon === "true") {
+                lucide.createIcons({ root: ghost });
+            }
+        }
+
+        function handleDragEnd(e) {
+            if (!activeDrag) return;
+            
+            const target = activeDrag.original;
+            
+            target.removeEventListener('pointermove', handleDragMove);
+            target.removeEventListener('pointerup', handleDragEnd);
+            target.removeEventListener('pointercancel', handleDragEnd);
+            target.releasePointerCapture(activeDrag.pointerId);
+
+            if (activeDrag.hasMoved && activeDrag.ghost) {
+                const slot = findSlot(e.clientX, e.clientY);
+                
+                if (slot && slot.dataset.accept === target.dataset.type) {
+                    fillSlot(slot, target.dataset);
+                    if (navigator.vibrate) navigator.vibrate([20]); 
+                }
+
+                activeDrag.ghost.remove();
+                document.querySelectorAll('.slot').forEach(s => s.classList.remove('highlight'));
+            }
+
+            activeDrag = null;
+        }
+
+        function findSlot(x, y) {
+            const elements = document.elementsFromPoint(x, y);
+            return elements.find(el => el.classList.contains('slot'));
+        }
+
+        function highlightZone(x, y) {
+            document.querySelectorAll('.slot').forEach(s => s.classList.remove('highlight'));
+            const slot = findSlot(x, y);
+            if (slot && slot.dataset.accept === activeDrag.original.dataset.type) {
+                slot.classList.add('highlight');
+            }
+        }
+
+        function fillSlot(slot, data) {
+            slot.innerHTML = ''; 
+            
+            const item = document.createElement('div');
+            // 放入槽位后，去除阴影，填满空间
+            item.className = `${data.bg} ${data.text} w-full h-full rounded-lg flex flex-col items-center justify-center font-bold shadow-none`;
+            
+            if (data.isIcon === "true") {
+                // 图标在槽位里可以稍微大一点
+                item.innerHTML = `<i data-lucide="${data.icon}" class="w-8 h-8 md:w-10 md:h-10 mb-0.5"></i><span class="text-[10px] md:text-sm leading-none">${data.value}</span>`;
+            } else {
+                item.classList.add("text-sm", "md:text-xl");
+                item.textContent = data.value;
+            }
+
+            item.onclick = (e) => {
+                e.stopPropagation();
+                slot.innerHTML = '';
+            };
+
+            slot.appendChild(item);
+            if (data.isIcon === "true") lucide.createIcons({ root: item });
+        }
+
+    </script>
+</body>
+</html>
